@@ -1,59 +1,19 @@
+// Dichiara i due moduli — DICE al compilatore "questi file esistono"
+// Senza queste due righe, metrics.rs e storage.rs vengono ignorati
+mod metrics;
+mod storage;
+
 use sysinfo::System;
-use serde::Serialize;
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 use std::sync::{Arc, Mutex};
 use std::collections::VecDeque;
-use std::fs;
-use std::io::Write;
+
+// Import 
+use crate::metrics::{MetricsSnapshot, collect_snapshot};
+use crate::storage::{write_atomic, append_to_csv};
 
 const BUFFER_CAPACITY: usize = 60;
-
-#[derive(Serialize, Clone)]
-struct MetricsSnapshot {
-    timestamp_ms: u128,
-    cpu_usage_pct: f32,
-    ram_used_mb: u64,
-    ram_total_mb: u64,
-    ram_usage_pct: f32,
-}
-
-fn write_atomic<T: Serialize>(
-    data: &T,
-    tmp_path: &str,
-    final_path: &str,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let json = serde_json::to_string_pretty(data)?;
-    let mut file = fs::File::create(tmp_path)?;
-    file.write_all(json.as_bytes())?;
-    drop(file);
-    fs::rename(tmp_path, final_path)?;
-    Ok(())
-}
-
-fn collect_snapshot(sys: &System) -> Result<MetricsSnapshot, Box<dyn std::error::Error>> {
-    let timestamp_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)?
-        .as_millis();
-
-    let ram_used_mb   = sys.used_memory() / 1024 / 1024;
-    let ram_total_mb  = sys.total_memory() / 1024 / 1024;
-
-    // Protezione divisione per zero — caso improbabile ma corretto da gestire
-    let ram_usage_pct = if ram_total_mb > 0 {
-        (ram_used_mb as f32 / ram_total_mb as f32) * 100.0
-    } else {
-        0.0
-    };
-
-    Ok(MetricsSnapshot {
-        timestamp_ms,
-        cpu_usage_pct: sys.global_cpu_usage(),
-        ram_used_mb,
-        ram_total_mb,
-        ram_usage_pct,
-    })
-}
 
 fn main() {
     let mut sys = System::new_all();
@@ -72,17 +32,17 @@ fn main() {
             sys.refresh_memory();
 
             let snapshot = match collect_snapshot(&sys) {
-                Ok(s)  => s,
+                Ok(s) => s,
                 Err(e) => {
                     eprintln!("[ERROR] collect_snapshot fallito: {}", e);
                     thread::sleep(Duration::from_secs(1));
-                    continue; // salta questo ciclo, riprova al prossimo
+                    continue;
                 }
             };
 
             let buffer_snapshot: Vec<MetricsSnapshot> = {
                 let mut buf = match buffer_writer.lock() {
-                    Ok(b)  => b,
+                    Ok(b) => b,
                     Err(e) => {
                         eprintln!("[ERROR] lock buffer fallito: {}", e);
                         thread::sleep(Duration::from_secs(1));
@@ -106,20 +66,16 @@ fn main() {
                 buf.iter().cloned().collect()
             };
 
-            if let Err(e) = write_atomic(
-                &snapshot,
-                "sentinel_latest.tmp",
-                "sentinel_latest.json",
-            ) {
+            if let Err(e) = write_atomic(&snapshot, "sentinel_latest.tmp", "sentinel_latest.json") {
                 eprintln!("[ERROR] scrittura sentinel_latest fallita: {}", e);
             }
 
-            if let Err(e) = write_atomic(
-                &buffer_snapshot,
-                "sentinel_buffer.tmp",
-                "sentinel_buffer.json",
-            ) {
+            if let Err(e) = write_atomic(&buffer_snapshot, "sentinel_buffer.tmp", "sentinel_buffer.json") {
                 eprintln!("[ERROR] scrittura sentinel_buffer fallita: {}", e);
+            }
+
+            if let Err(e) = append_to_csv(&snapshot, "sentinel_training.csv") {
+                eprintln!("[ERROR] append CSV training fallito: {}", e);
             }
 
             thread::sleep(Duration::from_secs(1));
