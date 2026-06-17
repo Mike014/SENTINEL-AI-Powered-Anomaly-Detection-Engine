@@ -12,21 +12,22 @@ def reconstruction_error(model, sequences):
 def generate_synthetic_anomalies(n_samples, timesteps, n_features):
     anomalies = np.zeros((n_samples, timesteps, n_features))
     
-    half_samples = n_samples // 2
-    
-    cpu_spikes = np.ones((half_samples, timesteps, n_features)) * 0.9
-    noise_spike = np.random.uniform(-0.05, 0.08, size=cpu_spikes.shape)
-    anomalies[:half_samples] = np.clip(cpu_spikes + noise_spike, 0.0, 1.0)
-    
-    leak_trend = np.linspace(0.1, 0.95, num=timesteps)
-    
-    leak_pattern = np.tile(leak_trend, (n_samples - half_samples, n_features, 1))
+    third = n_samples // 3
 
+    cpu_spikes = np.ones((third, timesteps, n_features)) * 0.9
+    noise_spike = np.random.uniform(-0.05, 0.08, size=cpu_spikes.shape)
+    anomalies[:third] = np.clip(cpu_spikes + noise_spike, 0.0, 1.0)
+
+    leak_trend = np.linspace(0.1, 0.95, num=timesteps)
+    leak_pattern = np.tile(leak_trend, (third, n_features, 1))
     leak_pattern = np.transpose(leak_pattern, (0, 2, 1))
-    
     noise_leak = np.random.normal(0, 0.02, size=leak_pattern.shape)
-    anomalies[half_samples:] = np.clip(leak_pattern + noise_leak, 0.0, 1.0)
-    
+    anomalies[third:2*third] = np.clip(leak_pattern + noise_leak, 0.0, 1.0)
+
+    remaining = n_samples - 2 * third
+    saturated = np.ones((remaining, timesteps, n_features)) * 1.0
+    anomalies[2*third:] = saturated
+
     return anomalies
 
 if __name__ == "__main__":
