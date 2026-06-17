@@ -2,3 +2,9 @@
 *.csv
 *.json
 *.tmp
+# Python cache
+__pycache__/
+
+# Modelli e artefatti di training (rigenerabili con train.py)
+*.keras
+*.pkl
