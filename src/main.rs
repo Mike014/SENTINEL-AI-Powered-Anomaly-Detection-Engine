@@ -1,17 +1,15 @@
-// Dichiara i due moduli — DICE al compilatore "questi file esistono"
-// Senza queste due righe, metrics.rs e storage.rs vengono ignorati
 mod metrics;
+mod socket_server;
 mod storage;
 
-use sysinfo::System;
+use std::collections::VecDeque;
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::Duration;
-use std::sync::{Arc, Mutex};
-use std::collections::VecDeque;
+use sysinfo::System;
 
-// Import 
-use crate::metrics::{MetricsSnapshot, collect_snapshot};
-use crate::storage::{write_atomic, append_to_csv};
+use crate::metrics::{collect_snapshot, MetricsSnapshot};
+use crate::storage::{append_to_csv, write_atomic};
 
 const BUFFER_CAPACITY: usize = 60;
 
@@ -22,6 +20,8 @@ fn main() {
         Arc::new(Mutex::new(VecDeque::with_capacity(BUFFER_CAPACITY)));
 
     let buffer_writer = Arc::clone(&buffer);
+
+    let (snapshot_tx, snapshot_rx) = mpsc::channel::<MetricsSnapshot>();
 
     let collector = thread::spawn(move || {
         println!("Sentinel Collector avviato. Campionamento ogni 1 secondo.");
@@ -39,6 +39,8 @@ fn main() {
                     continue;
                 }
             };
+
+            let _ = snapshot_tx.send(snapshot.clone());
 
             let buffer_snapshot: Vec<MetricsSnapshot> = {
                 let mut buf = match buffer_writer.lock() {
@@ -70,7 +72,11 @@ fn main() {
                 eprintln!("[ERROR] scrittura sentinel_latest fallita: {}", e);
             }
 
-            if let Err(e) = write_atomic(&buffer_snapshot, "sentinel_buffer.tmp", "sentinel_buffer.json") {
+            if let Err(e) = write_atomic(
+                &buffer_snapshot,
+                "sentinel_buffer.tmp",
+                "sentinel_buffer.json",
+            ) {
                 eprintln!("[ERROR] scrittura sentinel_buffer fallita: {}", e);
             }
 
@@ -82,5 +88,10 @@ fn main() {
         }
     });
 
-    collector.join().unwrap();
+    if let Err(e) = socket_server::start_socket_server(snapshot_rx) {
+        eprintln!("[ERROR] avvio socket server fallito: {}", e);
+        eprintln!("[ERROR] il collector continua a funzionare senza socket.");
+    }
+
+    let _ = collector.join();
 }
